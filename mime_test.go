@@ -655,3 +655,29 @@ func TestMailYakBuildMime_withAttachments(t *testing.T) {
 		})
 	}
 }
+
+func TestFromNameRoundTrip(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{
+		"Preston, Bill S",
+		`Ted "Theodore" Logan`,
+		"Bill <Ted>",
+		`Accounts\Billing`,
+		"Support (night)",
+		"Renée",
+		"Renée, Support",
+	} {
+		m := New("localhost:25", nil)
+		m.From("sender@example.org")
+		m.FromName(name)
+		header := strings.TrimSuffix(strings.TrimPrefix(m.fromHeader(), "From: "), "\r\n")
+		addr, err := mail.ParseAddress(header)
+		if err != nil {
+			t.Errorf("parsing %q: %v", header, err)
+			continue
+		}
+		if addr.Name != name || addr.Address != "sender@example.org" {
+			t.Errorf("parsed %q as name %q and address %q, want name %q and sender@example.org", header, addr.Name, addr.Address, name)
+		}
+	}
+}

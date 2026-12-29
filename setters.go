@@ -2,6 +2,7 @@ package mailyak
 
 import (
 	"mime"
+	"strings"
 )
 
 // To sets a list of recipient addresses.
@@ -118,9 +119,19 @@ func (m *MailYak) From(addr string) {
 //
 //	From Name <sender@example.com>
 //
-// If name contains non-ASCII characters, it is Q-encoded according to RFC1342.
+// ASCII names with special characters are quoted. Non-ASCII names are MIME-encoded.
 func (m *MailYak) FromName(name string) {
-	m.fromName = mime.QEncoding.Encode("UTF-8", m.trimRegex.ReplaceAllString(name, ""))
+	name = m.trimRegex.ReplaceAllString(name, "")
+	m.fromName = mime.QEncoding.Encode("UTF-8", name)
+	if strings.ContainsAny(name, `()<>[]:;@\,."`) {
+		if m.fromName != name {
+			// A Q-encoded word can still contain literal address separators.
+			m.fromName = mime.BEncoding.Encode("UTF-8", name)
+			return
+		}
+		escape := strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+		m.fromName = `"` + escape.Replace(name) + `"`
+	}
 }
 
 // ReplyTo sets the Reply-To email address.
