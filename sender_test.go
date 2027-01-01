@@ -1,6 +1,7 @@
 package mailyak
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -14,7 +15,9 @@ import (
 	"math/big"
 	"net"
 	"net/smtp"
+	"net/textproto"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -124,6 +127,7 @@ type mockMail struct {
 	fromAddr  string
 	auth      smtp.Auth
 	mime      string
+	mimeErr   error
 }
 
 // getLocalName should return the sender domain to be used in the EHLO/HELO
@@ -153,8 +157,10 @@ func (m *mockMail) getAuth() smtp.Auth {
 // The emailSender implementation is responsible for providing appropriate
 // buffering of writes.
 func (m *mockMail) buildMime(w io.Writer) error {
-	_, err := w.Write([]byte(m.mime))
-	return err
+	if _, err := w.Write([]byte(m.mime)); err != nil {
+		return err
+	}
+	return m.mimeErr
 }
 
 // TestSMTPProtocolExchange sends the same mock email over two different
@@ -223,6 +229,34 @@ func TestSMTPProtocolExchange(t *testing.T) {
 			},
 			wantTLSErr:       nil,
 			wantPlaintextErr: nil,
+		},
+		{
+			name: "MIME error during DATA",
+			mail: &mockMail{
+				toAddrs:  []string{"to@example.org"},
+				fromAddr: "from@example.org",
+				// Write enough to reach the server before the error.
+				mime:    strings.Repeat("partial message\r\n", 1024),
+				mimeErr: io.ErrClosedPipe,
+			},
+			connFn: func(c *connAsserts) {
+				c.Respond("220 localhost ESMTP\r\n")
+				c.Expect("EHLO localhost\r\n")
+				c.Respond("250 OK\r\n")
+				c.Expect("MAIL FROM:<from@example.org>\r\n")
+				c.Respond("250 OK\r\n")
+				c.Expect("RCPT TO:<to@example.org>\r\n")
+				c.Respond("250 OK\r\n")
+				c.Expect("DATA\r\n")
+				c.Respond("354 OK\r\n")
+
+				body, err := textproto.NewReader(bufio.NewReader(c.Conn)).ReadDotBytes()
+				if len(body) == 0 || err != io.ErrUnexpectedEOF {
+					c.t.Errorf("got %d bytes and %v, want partial DATA without a terminating dot", len(body), err)
+				}
+			},
+			wantTLSErr:       io.ErrClosedPipe,
+			wantPlaintextErr: io.ErrClosedPipe,
 		},
 		{
 			name: "with auth",
