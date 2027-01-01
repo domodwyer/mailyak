@@ -48,7 +48,15 @@ func smtpExchange(m sendableMail, conn net.Conn, serverName string, tryTLSUpgrad
 	if err != nil {
 		return err
 	}
-	defer func() { _ = c.Quit() }()
+	inData := false
+	defer func() {
+		// QUIT would close the active DATA writer and submit a partial message.
+		if inData {
+			_ = c.Close()
+		} else {
+			_ = c.Quit()
+		}
+	}()
 
 	if localName := m.getLocalName(); localName != "" {
 		if err := c.Hello(localName); err != nil {
@@ -93,6 +101,7 @@ func smtpExchange(m sendableMail, conn net.Conn, serverName string, tryTLSUpgrad
 	if err != nil {
 		return err
 	}
+	inData = true
 
 	// Wrap the socket in a small buffer (~4k) to avoid making lots of small
 	// syscalls and therefore reducing CPU usage.
@@ -104,5 +113,7 @@ func smtpExchange(m sendableMail, conn net.Conn, serverName string, tryTLSUpgrad
 		return err
 	}
 
-	return dataSession.Close()
+	err = dataSession.Close()
+	inData = false
+	return err
 }
